@@ -3,11 +3,14 @@
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 from googleapiclient.errors import HttpError
+from starlette.requests import Request
 
+from auth.passthrough_token_provider import _validated_token
 from core.file_limits import get_download_max_bytes
 from core.server import server
 from gdrive.drive_download import (
@@ -22,6 +25,7 @@ from gdrive.drive_tools import download_drive_file
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+LINK = {"x-quintus-file-delivery": "link"}
 
 
 @pytest.mark.parametrize(
@@ -147,10 +151,12 @@ def _unwrap(tool):
     return fn
 
 
-def _meta(name, mime, size=None):
+def _meta(name, mime, size=None, drive_id=None):
     meta = {"name": name, "mimeType": mime, "webViewLink": "https://drive/x"}
     if size is not None:
         meta["size"] = str(size)
+    if drive_id is not None:
+        meta["driveId"] = drive_id
     return meta
 
 
@@ -165,19 +171,181 @@ def _fake_download(content: bytes, calls: list, tmp_dir: Path):
 
 
 async def _call(
-    tmp_dir, meta, content=b"PK\x03\x04data", export_format=None, calls=None
+    tmp_dir,
+    meta,
+    content=b"PK\x03\x04data",
+    export_format=None,
+    calls=None,
+    *,
+    headers=None,
+    account="g-sub-1",
+    resolved_id="f1",
 ):
     calls = [] if calls is None else calls
-    with (
-        patch("gdrive.drive_tools.resolve_drive_item", return_value=("f1", meta)),
-        patch(
-            "gdrive.drive_tools._download_file_to_temp",
-            side_effect=_fake_download(content, calls, tmp_dir),
+    request = Request(
+        {
+            "type": "http",
+            "headers": [
+                (key.encode(), value.encode()) for key, value in (headers or {}).items()
+            ],
+        }
+    )
+    token = _validated_token.set(SimpleNamespace(sub=account) if account else None)
+    try:
+        with (
+            patch("fastmcp.server.dependencies.get_http_request", return_value=request),
+            patch(
+                "gdrive.drive_tools.resolve_drive_item",
+                return_value=(resolved_id, meta),
+            ),
+            patch(
+                "gdrive.drive_tools._download_file_to_temp",
+                side_effect=_fake_download(content, calls, tmp_dir),
+            ),
+        ):
+            return await _unwrap(download_drive_file)(
+                Mock(), "user@example.com", "f1", export_format
+            )
+    finally:
+        _validated_token.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_link_header_returns_reference_without_download(tmp_path, monkeypatch):
+    monkeypatch.delenv("WORKSPACE_MCP_DOWNLOAD_MAX_BYTES", raising=False)
+    calls = []
+    raw = await _call(
+        tmp_path,
+        _meta(
+            "report.parquet",
+            "application/vnd.apache.parquet",
+            200 * 1024 * 1024,
+            drive_id="0ABshared",
         ),
-    ):
-        return await _unwrap(download_drive_file)(
-            Mock(), "user@example.com", "f1", export_format
-        )
+        calls=calls,
+        headers=LINK,
+        resolved_id="target-1",
+    )
+    assert calls == []
+    assert list(tmp_path.iterdir()) == []
+    expected = {
+        "linkAsFile": True,
+        "provider": "gdrive",
+        "fileId": "target-1",
+        "driveId": "0ABshared",
+        "exportMime": None,
+        "name": "report.parquet",
+        "mimeType": "application/vnd.apache.parquet",
+        "account": "g-sub-1",
+    }
+    payload = json.loads(raw)
+    assert payload == expected
+    assert list(payload) == list(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source,ext,mime",
+    [
+        ("application/vnd.google-apps.document", "docx", DOCX),
+        ("application/vnd.google-apps.spreadsheet", "xlsx", XLSX),
+        ("application/vnd.google-apps.presentation", "pptx", PPTX),
+    ],
+)
+async def test_link_header_native_reports_export_mime(tmp_path, source, ext, mime):
+    calls = []
+    raw = await _call(tmp_path, _meta("Native", source), headers=LINK, calls=calls)
+    ref = json.loads(raw)
+    assert ref["linkAsFile"] is True
+    assert (ref["exportMime"], ref["mimeType"], ref["name"], ref["driveId"]) == (
+        mime,
+        mime,
+        f"Native.{ext}",
+        None,
+    )
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_link_header_value_is_case_insensitive(tmp_path):
+    raw = await _call(
+        tmp_path,
+        _meta("a.pdf", "application/pdf", 8),
+        headers={"x-quintus-file-delivery": " LiNk "},
+    )
+    assert json.loads(raw)["linkAsFile"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["content", ""])
+async def test_other_header_value_keeps_content(tmp_path, value):
+    raw = await _call(
+        tmp_path,
+        _meta("a.pdf", "application/pdf", 8),
+        headers={"x-quintus-file-delivery": value},
+    )
+    assert json.loads(raw)["storeAsFile"] is True
+
+
+@pytest.mark.asyncio
+async def test_link_header_without_account_falls_back_to_content(tmp_path):
+    raw = await _call(
+        tmp_path, _meta("a.pdf", "application/pdf", 8), headers=LINK, account=None
+    )
+    assert json.loads(raw)["storeAsFile"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source,fmt,expected_mime",
+    [
+        ("application/vnd.google-apps.drawing", None, "image/png"),
+        ("application/vnd.google-apps.document", "pdf", "application/pdf"),
+        ("application/vnd.google-apps.spreadsheet", "csv", "text/csv"),
+        (
+            "application/vnd.google-apps.presentation",
+            "odp",
+            "application/vnd.oasis.opendocument.presentation",
+        ),
+    ],
+)
+async def test_link_header_unservable_export_keeps_content(
+    tmp_path, source, fmt, expected_mime
+):
+    calls = []
+    raw = await _call(
+        tmp_path, _meta("Native", source), export_format=fmt, headers=LINK, calls=calls
+    )
+    assert json.loads(raw)["storeAsFile"] is True
+    assert calls == [("f1", expected_mime)]
+
+
+@pytest.mark.asyncio
+async def test_link_header_invalid_export_format_still_errors(tmp_path):
+    calls = []
+    raw = await _call(
+        tmp_path,
+        _meta("Doc", "application/vnd.google-apps.document"),
+        export_format="xlsx",
+        headers=LINK,
+        calls=calls,
+    )
+    assert raw.startswith("Error: export_format 'xlsx' is not supported")
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_call_without_header_after_link_returns_content(tmp_path):
+    calls = []
+    meta = _meta("a.pdf", "application/pdf", 8)
+    assert json.loads(await _call(tmp_path, meta, headers=LINK, calls=calls))[
+        "linkAsFile"
+    ]
+    assert calls == []
+
+    raw = await _call(tmp_path, meta, calls=calls)
+    assert json.loads(raw)["storeAsFile"] is True
+    assert calls == [("f1", None)]
 
 
 @pytest.mark.asyncio
@@ -231,12 +399,18 @@ async def test_invalid_export_format_errors_without_download(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [None, LINK])
 @pytest.mark.parametrize(
-    "mime", ["application/vnd.google-apps.form", "application/vnd.google-apps.folder"]
+    "mime",
+    [
+        "application/vnd.google-apps.form",
+        "application/vnd.google-apps.site",
+        "application/vnd.google-apps.folder",
+    ],
 )
-async def test_unsupported_types_error_without_download(tmp_path, mime):
+async def test_unsupported_types_error_without_download(tmp_path, mime, headers):
     calls = []
-    raw = await _call(tmp_path, _meta("X", mime), calls=calls)
+    raw = await _call(tmp_path, _meta("X", mime), calls=calls, headers=headers)
     assert raw == "Error: This file type cannot be downloaded."
     assert calls == []
 

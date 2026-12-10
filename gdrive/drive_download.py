@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+from collections.abc import Mapping
 from typing import Optional
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -48,6 +49,13 @@ _EXPORTS: dict[str, tuple[str, dict[str, str]]] = {
 }
 
 _GOOGLE_NATIVE_PREFIX = "application/vnd.google-apps."
+FILE_DELIVERY_HEADER = "x-quintus-file-delivery"
+# Keep in sync with file-service's Google Drive NATIVE_EXPORTS.
+_LINKABLE_EXPORTS = {
+    "application/vnd.google-apps.document": _DOCX,
+    "application/vnd.google-apps.spreadsheet": _XLSX,
+    "application/vnd.google-apps.presentation": _PPTX,
+}
 _UNSAFE_PATH_CHARS = re.compile(r"[/\\]")
 # C0/C1 controls, line/paragraph separators and bidi overrides can spoof or break the sandbox path.
 _CONTROL_CHARS = re.compile(
@@ -75,6 +83,39 @@ def resolve_export(
     if source_mime.startswith(_GOOGLE_NATIVE_PREFIX):
         raise DownloadNotSupportedError("This file type cannot be downloaded.")
     return None
+
+
+def wants_link_delivery(headers: Mapping[str, str]) -> bool:
+    return headers.get(FILE_DELIVERY_HEADER, "").strip().lower() == "link"
+
+
+def is_linkable(source_mime: str, export_mime: Optional[str]) -> bool:
+    if not source_mime.startswith(_GOOGLE_NATIVE_PREFIX):
+        return True
+    return export_mime is not None and _LINKABLE_EXPORTS.get(source_mime) == export_mime
+
+
+def build_link_reference(
+    *,
+    file_id: str,
+    drive_id: Optional[str],
+    export_mime: Optional[str],
+    name: str,
+    mime_type: str,
+    account: str,
+) -> str:
+    return json.dumps(
+        {
+            "linkAsFile": True,
+            "provider": "gdrive",
+            "fileId": file_id,
+            "driveId": drive_id,
+            "exportMime": export_mime,
+            "name": name,
+            "mimeType": mime_type,
+            "account": account,
+        }
+    )
 
 
 _MAX_FILENAME_LENGTH = 200

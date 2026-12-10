@@ -16,11 +16,13 @@ from urllib.request import url2pathname
 from pathlib import Path
 from weakref import WeakValueDictionary
 
+from fastmcp.server.dependencies import get_http_headers
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
 from mcp.types import ToolAnnotations
 
+from auth.passthrough_token_provider import get_passthrough_access_token
 from auth.service_decorator import require_google_service
 from auth.oauth_config import is_stateless_mode
 from core.attachment_storage import get_attachment_storage, get_attachment_url
@@ -43,11 +45,15 @@ from core.utils import (
 from core.server import server
 from core.config import get_transport_mode
 from gdrive.drive_download import (
+    FILE_DELIVERY_HEADER,
     DownloadNotSupportedError,
     build_filename,
+    build_link_reference,
     build_payload,
+    is_linkable,
     resolve_export,
     too_large_message,
+    wants_link_delivery,
 )
 from gdrive.drive_helpers import (
     DRIVE_QUERY_PATTERNS,
@@ -701,7 +707,7 @@ async def download_drive_file(
         str: The stored file reference, or an error message.
     """
     resolved_id, metadata = await resolve_drive_item(
-        service, file_id, extra_fields="name, webViewLink, mimeType, size"
+        service, file_id, extra_fields="name, webViewLink, mimeType, size, driveId"
     )
     source_mime = metadata.get("mimeType", "")
     name = metadata.get("name", "download")
@@ -714,6 +720,22 @@ async def download_drive_file(
 
     extension, export_mime = export if export else (None, None)
     filename = build_filename(name, extension, None if export else source_mime)
+    mime_type = export_mime or source_mime or "application/octet-stream"
+    if is_linkable(source_mime, export_mime) and wants_link_delivery(
+        get_http_headers(include={FILE_DELIVERY_HEADER})
+    ):
+        account = getattr(get_passthrough_access_token(), "sub", None)
+        if account:
+            return build_link_reference(
+                file_id=resolved_id,
+                drive_id=metadata.get("driveId"),
+                export_mime=export_mime,
+                name=filename,
+                mime_type=mime_type,
+                account=account,
+            )
+        logger.warning("Drive link delivery requested without a Google account ID")
+
     max_bytes = get_download_max_bytes()
 
     declared_size = metadata.get("size")
@@ -740,7 +762,7 @@ async def download_drive_file(
 
     return build_payload(
         filename=filename,
-        mime_type=export_mime or source_mime or "application/octet-stream",
+        mime_type=mime_type,
         data=data,
         file_id=resolved_id,
         source_mime=source_mime,
