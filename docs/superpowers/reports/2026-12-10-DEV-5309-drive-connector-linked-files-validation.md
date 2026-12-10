@@ -12,6 +12,8 @@ Mutation testing restored the two implementation files from `origin/main`. Twelv
 
 An independent general and simplification review reported no findings and reproduced all 85 Drive download tests. The packaged `gdrive` source matches the production pin.
 
+The tool description now omits the size limit so the model can request large linked files. Copy downloads retain their byte limit. The focused tool and provider-fixture suite passed all 85 tests. It emitted the existing Google dependency warning for Python 3.11.
+
 ## 2. Affected endpoints
 
 - `POST /mcp` with `tools/call` for `download_drive_file` negotiates a reference when the HTTP delivery header and OAuth subject allow it. The tool resolves the Drive item and can return without fetching media.

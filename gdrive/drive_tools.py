@@ -694,7 +694,7 @@ async def download_drive_file(
 
     Google native files are exported to the matching Office format by default:
     Docs -> docx, Sheets -> xlsx, Slides -> pptx, Drawings -> png.
-    Other files are returned as-is. Limit: 15 MB.
+    Other files are returned as-is.
 
     Args:
         user_google_email: The user's Google email address. Required.
