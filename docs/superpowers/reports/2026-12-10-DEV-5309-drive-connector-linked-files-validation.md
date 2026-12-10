@@ -10,7 +10,7 @@ The affected pytest slice covered seven files and passed 244 tests, including 85
 
 Mutation testing restored the two implementation files from `origin/main`. Twelve link-specific cases then failed and 14 copy and error regression guards passed as expected. The passing guards cover the existing fallback, invalid format, and unsupported native type behavior. The worktree was restored afterward. The only pytest warning was Google API Core's Python 3.11 support notice for October 2027.
 
-Independent code review is handled by the pipeline after this validation.
+An independent general and simplification review reported no findings and reproduced all 85 Drive download tests. The packaged `gdrive` source matches the production pin.
 
 ## 2. Affected endpoints
 
