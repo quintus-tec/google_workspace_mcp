@@ -33,7 +33,7 @@
 
 ### Task 1: Preparar o ambiente
 
-- [ ] Execute `uv sync --all-groups --extra test --frozen` no worktree. O grupo dev inclui Ruff e o extra test coincide com o setup do CI. Não altere `uv.lock`.
+- [x] Execute `uv sync --all-groups --extra test --frozen` no worktree. O grupo dev inclui Ruff e o extra test coincide com o setup do CI. Não altere `uv.lock`.
 
 ### Task 2: Entregar referência no download de Drive
 
