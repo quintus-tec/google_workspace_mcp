@@ -32,3 +32,9 @@ None
 ## Inherited security debt
 
 None
+
+## Spec review
+
+Independent review on 2026-12-10. Seven findings across the ticket.
+
+No change requested for this repository. Verified the approved organization fork and the link/copy tool contract.
