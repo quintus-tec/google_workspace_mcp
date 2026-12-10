@@ -13,6 +13,7 @@ from starlette.requests import Request
 from auth.passthrough_token_provider import _validated_token
 from core.file_limits import get_download_max_bytes
 from core.server import server
+from gdrive import drive_download
 from gdrive.drive_download import (
     DownloadNotSupportedError,
     build_filename,
@@ -62,6 +63,26 @@ def test_resolve_export_rejects_unknown_format():
 def test_resolve_export_rejects_non_exportable_native(source):
     with pytest.raises(DownloadNotSupportedError, match="cannot be downloaded"):
         resolve_export(source, None)
+
+
+@pytest.mark.parametrize("headers", [{}, {"x-quintus-file-delivery": ""}])
+def test_wants_link_delivery_requires_link_value(headers):
+    assert drive_download.wants_link_delivery(headers) is False
+
+
+@pytest.mark.parametrize(
+    "source_mime,export_mime,expected",
+    [
+        ("application/pdf", None, True),
+        ("application/vnd.google-apps.document", DOCX, True),
+        ("application/vnd.google-apps.document", "application/pdf", False),
+        ("application/vnd.google-apps.form", None, False),
+    ],
+)
+def test_is_linkable_requires_supported_native_export(
+    source_mime, export_mime, expected
+):
+    assert drive_download.is_linkable(source_mime, export_mime) is expected
 
 
 @pytest.mark.parametrize(
