@@ -6,8 +6,10 @@ This module provides MCP tools for interacting with Google Drive API.
 
 import asyncio
 import base64
+import hashlib
 import logging
 import io
+import time
 
 from typing import Optional, List, Dict, Any
 from tempfile import NamedTemporaryFile, SpooledTemporaryFile
@@ -101,6 +103,40 @@ CONTENT_UPDATE_MODES = ("replace", "append", "prepend")
 # Bytes held in memory per streamed download chunk.
 DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 _CONTENT_UPDATE_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+# Drive permissionId per access-token hash; a Google access token lives at most an hour.
+_DRIVE_ACCOUNTS: dict[str, tuple[float, str]] = {}
+_DRIVE_ACCOUNT_TTL_SECONDS = 3600
+_DRIVE_ACCOUNTS_MAX = 1024
+
+
+async def _drive_account(service) -> Optional[str]:
+    """The request token's Drive permissionId: the account sso-service records for the grant."""
+    token = getattr(get_passthrough_access_token(), "token", None)
+    if not token:
+        return None
+    key = hashlib.sha256(token.encode()).hexdigest()
+    now = time.monotonic()
+    cached = _DRIVE_ACCOUNTS.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+    try:
+        about = await asyncio.to_thread(
+            service.about().get(fields="user(permissionId)").execute
+        )
+    except Exception as exc:
+        logger.warning("Drive account unavailable: %s", type(exc).__name__)
+        return None
+    user = about.get("user") if isinstance(about, dict) else None
+    account = user.get("permissionId") if isinstance(user, dict) else None
+    if not isinstance(account, str) or not account:
+        logger.warning("Drive account empty")
+        return None
+    for stale in [k for k, (expires, _) in _DRIVE_ACCOUNTS.items() if expires <= now]:
+        del _DRIVE_ACCOUNTS[stale]
+    if len(_DRIVE_ACCOUNTS) >= _DRIVE_ACCOUNTS_MAX:
+        del _DRIVE_ACCOUNTS[next(iter(_DRIVE_ACCOUNTS))]
+    _DRIVE_ACCOUNTS[key] = (now + _DRIVE_ACCOUNT_TTL_SECONDS, account)
+    return account
 
 
 def _get_content_update_lock(file_id: str) -> asyncio.Lock:
@@ -724,7 +760,7 @@ async def download_drive_file(
     if is_linkable(source_mime, export_mime) and wants_link_delivery(
         get_http_headers(include={FILE_DELIVERY_HEADER})
     ):
-        account = getattr(get_passthrough_access_token(), "sub", None)
+        account = await _drive_account(service)
         if account:
             return build_link_reference(
                 file_id=resolved_id,
