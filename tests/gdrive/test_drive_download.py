@@ -21,6 +21,7 @@ from gdrive.drive_download import (
     resolve_export,
     too_large_message,
 )
+from gdrive import drive_tools
 from gdrive.drive_tools import download_drive_file
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -199,7 +200,9 @@ async def _call(
     calls=None,
     *,
     headers=None,
-    account="g-sub-1",
+    token="ya29.request",
+    about=None,
+    service=None,
     resolved_id="f1",
 ):
     calls = [] if calls is None else calls
@@ -211,7 +214,16 @@ async def _call(
             ],
         }
     )
-    token = _validated_token.set(SimpleNamespace(sub=account) if account else None)
+    if service is None:
+        service = Mock()
+        execute = service.about.return_value.get.return_value.execute
+        if isinstance(about, Exception):
+            execute.side_effect = about
+        else:
+            execute.return_value = about or {"user": {"permissionId": "perm-1"}}
+    # The subject is never the account: only Drive's permissionId is.
+    access = SimpleNamespace(token=token, sub="g-sub-1") if token else None
+    reset = _validated_token.set(access)
     try:
         with (
             patch("fastmcp.server.dependencies.get_http_request", return_value=request),
@@ -225,10 +237,17 @@ async def _call(
             ),
         ):
             return await _unwrap(download_drive_file)(
-                Mock(), "user@example.com", "f1", export_format
+                service, "user@example.com", "f1", export_format
             )
     finally:
-        _validated_token.reset(token)
+        _validated_token.reset(reset)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_drive_accounts():
+    drive_tools._DRIVE_ACCOUNTS.clear()
+    yield
+    drive_tools._DRIVE_ACCOUNTS.clear()
 
 
 @pytest.mark.asyncio
@@ -257,7 +276,7 @@ async def test_link_header_returns_reference_without_download(tmp_path, monkeypa
         "exportMime": None,
         "name": "report.parquet",
         "mimeType": "application/vnd.apache.parquet",
-        "account": "g-sub-1",
+        "account": "perm-1",
     }
     payload = json.loads(raw)
     assert payload == expected
@@ -309,11 +328,49 @@ async def test_other_header_value_keeps_content(tmp_path, value):
 
 
 @pytest.mark.asyncio
-async def test_link_header_without_account_falls_back_to_content(tmp_path):
+@pytest.mark.parametrize(
+    "token,about",
+    [
+        (None, None),
+        ("ya29.request", TimeoutError("slow")),
+        ("ya29.request", HttpError(Mock(status=403), b"denied")),
+        ("ya29.request", {"user": {}}),
+        ("ya29.request", {"user": {"permissionId": ""}}),
+    ],
+)
+async def test_link_header_without_account_falls_back_to_content(
+    tmp_path, token, about
+):
     raw = await _call(
-        tmp_path, _meta("a.pdf", "application/pdf", 8), headers=LINK, account=None
+        tmp_path,
+        _meta("a.pdf", "application/pdf", 8),
+        headers=LINK,
+        token=token,
+        about=about,
     )
     assert json.loads(raw)["storeAsFile"] is True
+
+
+@pytest.mark.asyncio
+async def test_drive_account_is_read_once_per_token(tmp_path):
+    service = Mock()
+    execute = service.about.return_value.get.return_value.execute
+    execute.side_effect = [
+        {"user": {"permissionId": "perm-1"}},
+        {"user": {"permissionId": "perm-2"}},
+    ]
+    meta = _meta("a.pdf", "application/pdf", 8)
+
+    accounts = [
+        json.loads(await _call(tmp_path, meta, headers=LINK, token=t, service=service))[
+            "account"
+        ]
+        for t in ("ya29.one", "ya29.one", "ya29.two")
+    ]
+
+    assert accounts == ["perm-1", "perm-1", "perm-2"]
+    service.about.return_value.get.assert_called_with(fields="user(permissionId)")
+    assert execute.call_count == 2
 
 
 @pytest.mark.asyncio
