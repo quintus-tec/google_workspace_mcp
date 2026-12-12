@@ -22,6 +22,7 @@ from fastmcp.exceptions import ToolError
 from googleapiclient.errors import HttpError
 from .api_enablement import get_api_enablement_message
 from auth.google_auth import GoogleAuthenticationError
+from auth.lent_connection import hide_in_error
 from auth.oauth_config import is_oauth21_enabled, is_external_oauth21_provider
 
 logger = logging.getLogger(__name__)
@@ -911,7 +912,7 @@ def handle_http_errors(
                         f"API error in {tool_name}: {_format_http_error_for_log(error)}"
                     )
                     logger.debug(f"API error detail in {tool_name}", exc_info=True)
-                    raise Exception(message) from error
+                    raise Exception(hide_in_error(message)) from error
                 except TransientNetworkError:
                     # Re-raise without wrapping to preserve the specific error type
                     raise
@@ -924,7 +925,7 @@ def handle_http_errors(
                 except Exception as e:
                     message = f"An unexpected error occurred in {tool_name}: {e}"
                     logger.exception(message)
-                    raise Exception(message) from e
+                    raise Exception(hide_in_error(message)) from e
 
         # Propagate _required_google_scopes if present (for tool filtering)
         if hasattr(func, "_required_google_scopes"):

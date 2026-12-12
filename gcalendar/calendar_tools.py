@@ -17,6 +17,7 @@ import pytz
 from googleapiclient.errors import HttpError
 from googleapiclient.discovery import build
 
+from auth.lent_connection import hide_if_account, hide_in_event_link
 from auth.service_decorator import require_google_service
 from core.utils import handle_http_errors, StringList
 from gcalendar.calendar_helpers import (
@@ -410,7 +411,7 @@ async def list_calendars(
         return f"No calendars found for {user_google_email}."
 
     calendars_summary_list = [
-        f'- "{cal.get("summary", "No Summary")}"{" (Primary)" if cal.get("primary") else ""} (ID: {cal["id"]})'
+        f'- "{hide_if_account(cal.get("summary", "No Summary"))}"{" (Primary)" if cal.get("primary") else ""} (ID: {hide_if_account(cal["id"], "primary")})'
         for cal in items
     ]
     text_output = (
@@ -578,7 +579,7 @@ async def get_events(
         summary = item.get("summary", "No Title")
         start = _format_event_time(item, "start")
         end = _format_event_time(item, "end")
-        link = item.get("htmlLink", "No Link")
+        link = hide_in_event_link(item.get("htmlLink", "No Link"))
 
         event_details = (
             f"Event Details:\n- Title: {summary}\n- Starts: {start}\n- Ends: {end}\n"
@@ -601,7 +602,7 @@ async def get_events(
         summary = item.get("summary", "No Title")
         start_time = _format_event_time(item, "start")
         end_time = _format_event_time(item, "end")
-        link = item.get("htmlLink", "No Link")
+        link = hide_in_event_link(item.get("htmlLink", "No Link"))
         item_event_id = item.get("id", "No ID")
 
         if detailed:
@@ -968,7 +969,7 @@ async def _create_event_impl(
                 .execute()
             )
         )
-    link = created_event.get("htmlLink", "No link available")
+    link = hide_in_event_link(created_event.get("htmlLink", "No link available"))
     confirmation_message = f"Successfully created event '{created_event.get('summary', summary)}' for {user_google_email}. Link: {link}"
 
     confirmation_message += _saved_event_times(created_event)
@@ -1247,7 +1248,7 @@ async def _modify_event_impl(
         )
     )
 
-    link = updated_event.get("htmlLink", "No link available")
+    link = hide_in_event_link(updated_event.get("htmlLink", "No link available"))
     confirmation_message = f"Successfully modified event '{updated_event.get('summary', summary)}' (ID: {event_id}) for {user_google_email}. Link: {link}"
 
     confirmation_message += _saved_event_times(updated_event)
@@ -1688,7 +1689,7 @@ async def _create_ooo_event_impl(
     )
 
     event_id = created_event.get("id", "N/A")
-    link = created_event.get("htmlLink", "N/A")
+    link = hide_in_event_link(created_event.get("htmlLink", "N/A"))
 
     start_display = created_event.get("start", {}).get(
         "date", created_event.get("start", {}).get("dateTime", "N/A")
@@ -1863,7 +1864,7 @@ async def _update_ooo_event_impl(
         )
     )
 
-    link = updated_event.get("htmlLink", "N/A")
+    link = hide_in_event_link(updated_event.get("htmlLink", "N/A"))
     start_display = updated_event.get("start", {}).get(
         "date", updated_event.get("start", {}).get("dateTime", "N/A")
     )
@@ -2140,7 +2141,7 @@ async def _create_focus_time_event_impl(
     )
 
     event_id = created_event.get("id", "N/A")
-    link = created_event.get("htmlLink", "N/A")
+    link = hide_in_event_link(created_event.get("htmlLink", "N/A"))
 
     start_display = created_event.get("start", {}).get(
         "date", created_event.get("start", {}).get("dateTime", "N/A")
@@ -2335,7 +2336,7 @@ async def _update_focus_time_event_impl(
         )
     )
 
-    link = updated_event.get("htmlLink", "N/A")
+    link = hide_in_event_link(updated_event.get("htmlLink", "N/A"))
     start_display = updated_event.get("start", {}).get(
         "date", updated_event.get("start", {}).get("dateTime", "N/A")
     )

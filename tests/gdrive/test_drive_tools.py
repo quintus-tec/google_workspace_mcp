@@ -452,7 +452,7 @@ async def test_get_drive_file_permissions_includes_owner_details(
 ):
     """Owners are listed, but a borrower never sees the connected account."""
     monkeypatch.setattr(
-        "gdrive.drive_tools.get_http_headers",
+        "auth.lent_connection.get_http_headers",
         lambda include: dict.fromkeys(include, "true") if lent else {},
     )
     mock_resolve_item.return_value = ("file123", None)

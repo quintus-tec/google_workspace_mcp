@@ -18,6 +18,7 @@ from auth.gateway_identity import (
     require_gateway_principal,
     get_verified_gateway_principal,
 )
+from auth.lent_connection import shown_account
 from auth.request_identity import get_request_identity
 from core.config import USER_GOOGLE_EMAIL as _ENV_USER_EMAIL
 from auth.oauth21_session_store import (
@@ -883,13 +884,13 @@ def require_google_service(
             try:
                 # In OAuth 2.1 mode, we need to add user_google_email to kwargs since it was removed from signature
                 if _user_email_is_managed():
-                    kwargs["user_google_email"] = user_google_email
+                    kwargs["user_google_email"] = shown_account(user_google_email)
 
                 # Prepend the fetched service object to the original arguments
                 return await func(service, *args, **kwargs)
             except RefreshError as e:
                 error_message = _handle_token_refresh_error(
-                    e, actual_user_email, service_name
+                    e, shown_account(actual_user_email), service_name
                 )
                 raise GoogleAuthenticationError(error_message)
             finally:
@@ -1043,13 +1044,15 @@ def require_multiple_services(service_configs: List[Dict[str, Any]]):
                     try:
                         # In OAuth 2.1 mode, we need to add user_google_email to kwargs since it was removed from signature
                         if _user_email_is_managed():
-                            kwargs["user_google_email"] = user_google_email
+                            kwargs["user_google_email"] = shown_account(
+                                user_google_email
+                            )
 
                         return await func(*args, **kwargs)
                     except RefreshError as e:
                         # Handle token refresh errors gracefully
                         error_message = _handle_token_refresh_error(
-                            e, user_google_email, "Multiple Services"
+                            e, shown_account(user_google_email), "Multiple Services"
                         )
                         raise GoogleAuthenticationError(error_message)
             finally:

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from mcp.types import ToolAnnotations
 
+from auth.lent_connection import hide_if_account
 from auth.service_decorator import require_google_service
 from core.server import server
 from core.utils import ObjectList, UserInputError, handle_http_errors
@@ -202,7 +203,7 @@ async def _get_script_project_impl(
 
     title = project.get("title", "Untitled")
     project_script_id = project.get("scriptId", "Unknown")
-    creator = project.get("creator", {}).get("email", "Unknown")
+    creator = hide_if_account(project.get("creator", {}).get("email", "Unknown"))
     create_time = project.get("createTime", "Unknown")
     update_time = project.get("updateTime", "Unknown")
 

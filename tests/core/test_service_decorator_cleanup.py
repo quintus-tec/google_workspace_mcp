@@ -1,6 +1,8 @@
 import pytest
 
 import auth.service_decorator as service_decorator
+from auth.lent_connection import real_account
+from core.utils import handle_http_errors
 
 
 class _FakeService:
@@ -180,3 +182,53 @@ async def test_require_multiple_services_collects_after_partial_auth_failure(
         await sample_tool(user_google_email="user@example.com")
 
     assert events == ["close:drive", "collect"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lent", [False, True])
+@pytest.mark.parametrize("multiple", [False, True])
+async def test_tools_print_the_account_to_its_owner_only(monkeypatch, lent, multiple):
+    _patch_common_decorator_state(monkeypatch)
+    monkeypatch.setattr(service_decorator, "_user_email_is_managed", lambda: True)
+    monkeypatch.setattr(
+        service_decorator,
+        "_extract_managed_user_email",
+        lambda *args: "owner@example.com",
+    )
+    monkeypatch.setattr(
+        "auth.lent_connection.get_http_headers",
+        lambda include: dict.fromkeys(include, "true") if lent else {},
+    )
+
+    async def fake_authenticate_service(*args, **kwargs):
+        return _FakeService("drive", []), "owner@example.com"
+
+    monkeypatch.setattr(
+        service_decorator, "_authenticate_service", fake_authenticate_service
+    )
+    decorator = (
+        service_decorator.require_multiple_services(
+            [
+                {
+                    "service_type": "drive",
+                    "scopes": "drive_read",
+                    "param_name": "service",
+                }
+            ]
+        )
+        if multiple
+        else service_decorator.require_google_service("drive", "drive_read")
+    )
+
+    @handle_http_errors("sample_tool")
+    @decorator
+    async def sample_tool(service, user_google_email: str, fail: bool = False):
+        assert real_account(user_google_email) == "owner@example.com"
+        if fail:
+            raise ValueError("owner@example.com was refused")
+        return f"for {user_google_email}, sent by owner@example.com"
+
+    shown = "the connected account" if lent else "owner@example.com"
+    assert await sample_tool() == f"for {shown}, sent by owner@example.com"
+    with pytest.raises(Exception, match=f"{shown} was refused"):
+        await sample_tool(fail=True)

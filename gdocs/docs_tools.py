@@ -72,6 +72,7 @@ from gdocs.docs_markdown import (
 )
 from gdocs.docs_markdown_writer import markdown_to_docs_requests
 from gdocs.docs_plain_text import render_doc_to_plain_text
+from gdrive.drive_download import removed_message
 from gdocs.operation_schemas import (
     BaselineOffset,
     BatchDocOperations,
@@ -262,11 +263,13 @@ async def get_doc_content(
         drive_service.files()
         .get(
             fileId=document_id,
-            fields="id, name, mimeType, webViewLink, size",
+            fields="id, name, mimeType, webViewLink, size, trashed",
             supportsAllDrives=True,
         )
         .execute
     )
+    if file_metadata.get("trashed"):
+        return removed_message(file_metadata.get("name", document_id))
     mime_type = file_metadata.get("mimeType", "")
     file_name = file_metadata.get("name", "Unknown File")
     web_view_link = file_metadata.get("webViewLink", "#")

@@ -23,6 +23,7 @@ from urllib.request import url2pathname
 import httpx
 from googleapiclient.http import MediaIoBaseUpload
 
+from auth.lent_connection import CONNECTED_ACCOUNT
 from core.http_utils import (
     redact_url as _redact_url,
     ssrf_safe_stream as _ssrf_safe_stream,
@@ -187,10 +188,6 @@ def validate_expiration_time(expiration_time: str) -> None:
         )
 
 
-# Sent by the platform when the caller borrows someone else's connection.
-LENT_CONNECTION_HEADER = "x-quintus-connection-lent"
-
-
 def hide_account(metadata: Any, account: str) -> Any:
     """Drive metadata with ``account``'s address and permission ID left out."""
     if isinstance(metadata, list):
@@ -198,7 +195,7 @@ def hide_account(metadata: Any, account: str) -> Any:
     if not isinstance(metadata, dict):
         return metadata
     if str(metadata.get("emailAddress", "")).lower() == account.lower():
-        return {**metadata, "emailAddress": "the connected account", "id": "hidden"}
+        return {**metadata, "emailAddress": CONNECTED_ACCOUNT, "id": "hidden"}
     return {key: hide_account(value, account) for key, value in metadata.items()}
 
 

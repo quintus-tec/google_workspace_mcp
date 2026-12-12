@@ -11,6 +11,7 @@ import os
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
+from auth.lent_connection import shown_account
 from gmail.gmail_tools import _forward_gmail_message_impl
 from core.utils import UserInputError
 
@@ -543,3 +544,27 @@ async def test_forward_subject_override():
 
     sent = get_sent_mime_message(mock_service)
     assert sent["Subject"] == "Custom Subject"
+
+
+@pytest.mark.asyncio
+async def test_forward_through_a_lent_connection_is_sent_by_the_real_account(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "auth.lent_connection.get_http_headers",
+        lambda include: dict.fromkeys(include, "true"),
+    )
+    mock_service = Mock()
+    mock_service.users().messages().get().execute.return_value = create_mock_message(
+        text_body="hello"
+    )
+    mock_service.users().messages().send().execute.return_value = {"id": "sent"}
+
+    await _forward_gmail_message_impl(
+        service=mock_service,
+        message_id="m1",
+        to="friend@example.com",
+        user_google_email=shown_account("owner@example.com"),
+    )
+
+    assert get_sent_mime_message(mock_service)["From"] == "owner@example.com"
