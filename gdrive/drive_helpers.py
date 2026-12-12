@@ -187,6 +187,21 @@ def validate_expiration_time(expiration_time: str) -> None:
         )
 
 
+# Sent by the platform when the caller borrows someone else's connection.
+LENT_CONNECTION_HEADER = "x-quintus-connection-lent"
+
+
+def hide_account(metadata: Any, account: str) -> Any:
+    """Drive metadata with ``account``'s address and permission ID left out."""
+    if isinstance(metadata, list):
+        return [hide_account(item, account) for item in metadata]
+    if not isinstance(metadata, dict):
+        return metadata
+    if str(metadata.get("emailAddress", "")).lower() == account.lower():
+        return {**metadata, "emailAddress": "the connected account", "id": "hidden"}
+    return {key: hide_account(value, account) for key, value in metadata.items()}
+
+
 def format_permission_info(permission: Dict[str, Any]) -> str:
     """
     Format a permission object for display.
@@ -312,7 +327,7 @@ def build_drive_list_params(
         fields = (
             "nextPageToken, files(id, name, mimeType, webViewLink, iconLink,"
             " modifiedTime, createdTime, size, driveId,"
-            " lastModifyingUser(displayName, emailAddress)"
+            " lastModifyingUser(displayName, emailAddress, me)"
             f"{permission_fields})"
         )
     else:

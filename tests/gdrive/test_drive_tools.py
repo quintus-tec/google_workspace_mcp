@@ -95,6 +95,7 @@ async def test_create_drive_file_uploads_base64_content(mock_resolve_folder):
     assert media.resumable() is False
     assert media.getbytes(0, len(payload)) == payload
     assert "Successfully created file 'report.pdf'" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio
@@ -444,9 +445,16 @@ async def test_create_drive_file_normalizes_mixed_case_odt_mime_for_zip_validati
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lent", [False, True])
 @patch("gdrive.drive_tools.resolve_drive_item", new_callable=AsyncMock)
-async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_item):
-    """Owner metadata requested from Drive is included in the output."""
+async def test_get_drive_file_permissions_includes_owner_details(
+    mock_resolve_item, monkeypatch, lent
+):
+    """Owners are listed, but a borrower never sees the connected account."""
+    monkeypatch.setattr(
+        "gdrive.drive_tools.get_http_headers",
+        lambda include: dict.fromkeys(include, "true") if lent else {},
+    )
     mock_resolve_item.return_value = ("file123", None)
     mock_service = Mock()
     mock_service.files().get().execute.return_value = {
@@ -463,8 +471,16 @@ async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_it
                 "name": "Legacy Owner",
                 "email": "legacy@example.com",
             },
+            {"displayName": "Me", "emailAddress": "User@example.com"},
         ],
-        "permissions": [],
+        "permissions": [
+            {
+                "id": "own-id",
+                "type": "user",
+                "role": "owner",
+                "emailAddress": "user@example.com",
+            }
+        ],
     }
 
     result = await _unwrap(get_drive_file_permissions)(
@@ -479,6 +495,8 @@ async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_it
         "Owners: Ada Lovelace (ada@example.com), Legacy Owner (legacy@example.com)"
         in result
     )
+    assert ("user@example.com" in result.lower()) is not lent
+    assert ("own-id" in result) is not lent
 
 
 @pytest.mark.asyncio
@@ -867,7 +885,7 @@ async def test_create_drive_folder():
     assert "Successfully created folder" in result
     assert "My Folder" in result
     assert "folder123" in result
-    assert "user@example.com" in result
+    assert "user@example.com" not in result
     assert "https://drive.google.com/drive/folders/folder123" in result
 
 
@@ -1092,7 +1110,17 @@ async def test_search_detailed_shows_last_modifying_user():
                     "displayName": "Alice Smith",
                     "emailAddress": "alice@example.com",
                 },
-            )
+            ),
+            _make_file(
+                "f2",
+                "Own Doc",
+                "application/vnd.google-apps.document",
+                last_modifying_user={
+                    "displayName": "Owner",
+                    "emailAddress": "user@example.com",
+                    "me": True,
+                },
+            ),
         ]
     }
 
@@ -1104,6 +1132,8 @@ async def test_search_detailed_shows_last_modifying_user():
     )
 
     assert "Last Edited By: Alice Smith <alice@example.com>" in result
+    assert "Last Edited By: Owner" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio
@@ -1404,6 +1434,16 @@ async def test_list_detailed_true_shows_created_and_last_editor(mock_resolve_fol
                     "emailAddress": "carol@example.com",
                 },
             ),
+            _make_file(
+                "id5",
+                "Own Report",
+                "application/vnd.google-apps.document",
+                last_modifying_user={
+                    "displayName": "Owner",
+                    "emailAddress": "user@example.com",
+                    "me": True,
+                },
+            ),
         ]
     }
 
@@ -1416,6 +1456,7 @@ async def test_list_detailed_true_shows_created_and_last_editor(mock_resolve_fol
 
     assert "Created: 2024-06-01T12:00:00Z" in result
     assert "Last Edited By: Carol <carol@example.com>" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio
@@ -1484,6 +1525,7 @@ async def test_search_free_text_returns_results():
     )
 
     assert "Found 1 files" in result
+    assert "user@example.com" not in result
     assert "My Doc" in result
     assert "f1" in result
 
@@ -1523,6 +1565,7 @@ async def test_list_items_basic(mock_resolve_folder):
     )
 
     assert "Found 2 items" in result
+    assert "user@example.com" not in result
     assert "Folder A" in result
     assert "Doc B" in result
 
@@ -1831,6 +1874,7 @@ async def test_list_drive_items_can_list_shared_drives():
     assert call_kwargs["pageToken"] == "shared_page"
     assert call_kwargs["q"] == "name contains 'Engineering'"
     assert "Found 1 shared drives" in result
+    assert "user@example.com" not in result
     assert 'Name: "Engineering" (ID: drive1' in result
     assert result.endswith("nextPageToken: shared_next")
     mock_service.files.assert_not_called()

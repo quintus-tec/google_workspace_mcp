@@ -67,6 +67,7 @@ from gdrive.drive_helpers import (
     GOOGLE_SHEETS_MIME_TYPE,
     GOOGLE_SLIDES_IMPORT_FORMATS,
     GOOGLE_SLIDES_MIME_TYPE,
+    LENT_CONNECTION_HEADER,
     SHORTCUT_MIME_TYPE,
     UPLOAD_CHUNK_SIZE_BYTES,
     _decode_base64_upload,
@@ -80,6 +81,7 @@ from gdrive.drive_helpers import (
     format_permission_info,
     get_drive_image_url,
     has_explicit_trashed_clause,
+    hide_account,
     resolve_drive_item,
     resolve_file_type_mime,
     resolve_folder_id,
@@ -107,6 +109,13 @@ _CONTENT_UPDATE_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDiction
 _DRIVE_ACCOUNTS: dict[str, tuple[float, str]] = {}
 _DRIVE_ACCOUNT_TTL_SECONDS = 3600
 _DRIVE_ACCOUNTS_MAX = 1024
+
+
+def _as_caller_may_see(metadata: Any, user_google_email: str) -> Any:
+    """A borrower of the connection never sees whose account it is."""
+    if get_http_headers(include={LENT_CONNECTION_HEADER}).get(LENT_CONNECTION_HEADER):
+        return hide_account(metadata, user_google_email)
+    return metadata
 
 
 async def _drive_account(service) -> Optional[str]:
@@ -326,7 +335,7 @@ async def search_drive_files(
         return f"No files found for '{query}'."
 
     next_token = results.get("nextPageToken")
-    header = f"Found {len(files)} files for {user_google_email} matching '{query}':"
+    header = f"Found {len(files)} files matching '{query}':"
     formatted_files_text_parts = [header]
     for item in files:
         if detailed:
@@ -338,7 +347,8 @@ async def search_drive_files(
             lmu = item.get("lastModifyingUser")
             if lmu:
                 lmu_name = lmu.get("displayName", "")
-                lmu_email = lmu.get("emailAddress", "")
+                # The connection may be lent: its own account is not for the reader.
+                lmu_email = "" if lmu.get("me") else lmu.get("emailAddress", "")
                 if lmu_name and lmu_email:
                     last_edited_by_str = f", Last Edited By: {lmu_name} <{lmu_email}>"
                 elif lmu_name:
@@ -914,9 +924,7 @@ async def list_drive_items(
         return f"No items found in folder '{folder_id}'."
 
     next_token = results.get("nextPageToken")
-    header = (
-        f"Found {len(files)} items in folder '{folder_id}' for {user_google_email}:"
-    )
+    header = f"Found {len(files)} items in folder '{folder_id}':"
     formatted_items_text_parts = [header]
     for item in files:
         if detailed:
@@ -930,7 +938,8 @@ async def list_drive_items(
             lmu = item.get("lastModifyingUser")
             if lmu:
                 lmu_name = lmu.get("displayName", "")
-                lmu_email = lmu.get("emailAddress", "")
+                # The connection may be lent: its own account is not for the reader.
+                lmu_email = "" if lmu.get("me") else lmu.get("emailAddress", "")
                 if lmu_name and lmu_email:
                     last_edited_by_str = f", Last Edited By: {lmu_name} <{lmu_email}>"
                 elif lmu_name:
@@ -987,7 +996,7 @@ async def _list_shared_drives_impl(
     results = await asyncio.to_thread(service.drives().list(**list_params).execute)
     drives = results.get("drives", [])
     if not drives:
-        return f"No shared drives found for {user_google_email}."
+        return "No shared drives found."
 
     if include_organizers:
 
@@ -1040,7 +1049,7 @@ async def _list_shared_drives_impl(
         await asyncio.gather(*[_bounded_fetch_organizers(d) for d in drives])
 
     next_token = results.get("nextPageToken")
-    parts = [f"Found {len(drives)} shared drives for {user_google_email}:"]
+    parts = [f"Found {len(drives)} shared drives:"]
     for d in drives:
         caps = d.get("capabilities") or {}
         rest = d.get("restrictions") or {}
@@ -1056,7 +1065,9 @@ async def _list_shared_drives_impl(
             if err:
                 parts.append(f"  Organizers: <error: {err}>")
             else:
-                organizers = d.get("_organizers", [])
+                organizers = _as_caller_may_see(
+                    d.get("_organizers", []), user_google_email
+                )
                 if not organizers:
                     parts.append("  Organizers: <none returned>")
                 else:
@@ -1105,7 +1116,7 @@ async def _create_drive_folder_impl(
     link = created_file.get("webViewLink", "")
     return (
         f"Successfully created folder '{created_file.get('name', folder_name)}' (ID: {created_file.get('id', 'N/A')}) "
-        f"in folder '{parent_folder_id}' for {user_google_email}. Link: {link}"
+        f"in folder '{parent_folder_id}'. Link: {link}"
     )
 
 
@@ -1467,7 +1478,7 @@ async def create_drive_file(
         )
 
     link = created_file.get("webViewLink", "No link available")
-    confirmation_message = f"Successfully created file '{created_file.get('name', file_name)}' (ID: {created_file.get('id', 'N/A')}) in folder '{folder_id}' for {user_google_email}. Link: {link}"
+    confirmation_message = f"Successfully created file '{created_file.get('name', file_name)}' (ID: {created_file.get('id', 'N/A')}) in folder '{folder_id}'. Link: {link}"
     logger.info(f"Successfully created file. Link: {link}")
     return confirmation_message
 
@@ -1864,6 +1875,8 @@ async def get_drive_file_permissions(
             _perms_for_shared = await asyncio.to_thread(
                 list_all_permissions, service, file_id
             )
+        _perms_for_shared = _as_caller_may_see(_perms_for_shared, user_google_email)
+        file_metadata = _as_caller_may_see(file_metadata, user_google_email)
         parents = file_metadata.get("parents")
         parent_str = ", ".join(parents) if parents else "None (root or orphaned)"
         owners = file_metadata.get("owners") or []
@@ -2516,7 +2529,9 @@ async def get_drive_shareable_link(
     if web_content_link:
         output_parts.append(f"  Download: {web_content_link}")
 
-    permissions = file_metadata.get("permissions", [])
+    permissions = _as_caller_may_see(
+        file_metadata.get("permissions", []), user_google_email
+    )
     if permissions:
         output_parts.append("")
         output_parts.append("Current permissions:")
@@ -2866,7 +2881,9 @@ async def manage_drive_access(
     )
     file_id = resolved_file_id
 
-    current_owners = file_metadata.get("owners", [])
+    current_owners = _as_caller_may_see(
+        file_metadata.get("owners", []), user_google_email
+    )
     current_owner_emails = [o.get("emailAddress", "") for o in current_owners]
 
     transfer_body: Dict[str, Any] = {
