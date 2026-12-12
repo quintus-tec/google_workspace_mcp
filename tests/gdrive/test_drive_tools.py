@@ -445,9 +445,16 @@ async def test_create_drive_file_normalizes_mixed_case_odt_mime_for_zip_validati
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lent", [False, True])
 @patch("gdrive.drive_tools.resolve_drive_item", new_callable=AsyncMock)
-async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_item):
-    """Owner metadata requested from Drive is included in the output."""
+async def test_get_drive_file_permissions_includes_owner_details(
+    mock_resolve_item, monkeypatch, lent
+):
+    """Owners are listed, but a borrower never sees the connected account."""
+    monkeypatch.setattr(
+        "gdrive.drive_tools.get_http_headers",
+        lambda include: dict.fromkeys(include, "true") if lent else {},
+    )
     mock_resolve_item.return_value = ("file123", None)
     mock_service = Mock()
     mock_service.files().get().execute.return_value = {
@@ -464,8 +471,16 @@ async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_it
                 "name": "Legacy Owner",
                 "email": "legacy@example.com",
             },
+            {"displayName": "Me", "emailAddress": "User@example.com"},
         ],
-        "permissions": [],
+        "permissions": [
+            {
+                "id": "own-id",
+                "type": "user",
+                "role": "owner",
+                "emailAddress": "user@example.com",
+            }
+        ],
     }
 
     result = await _unwrap(get_drive_file_permissions)(
@@ -480,6 +495,8 @@ async def test_get_drive_file_permissions_includes_owner_details(mock_resolve_it
         "Owners: Ada Lovelace (ada@example.com), Legacy Owner (legacy@example.com)"
         in result
     )
+    assert ("user@example.com" in result.lower()) is not lent
+    assert ("own-id" in result) is not lent
 
 
 @pytest.mark.asyncio
