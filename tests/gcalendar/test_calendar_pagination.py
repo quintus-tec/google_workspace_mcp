@@ -1,5 +1,6 @@
 """Tests that calendar list tools surface pagination instead of truncating."""
 
+import base64
 import sys
 import os
 from unittest.mock import Mock
@@ -8,6 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
+from auth.lent_connection import shown_account
 from gcalendar import calendar_tools
 
 
@@ -118,3 +120,59 @@ async def test_get_events_empty_final_page_still_says_no_events():
 
     assert result.startswith("No events found")
     assert "Next page token" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lent", [False, True])
+async def test_connected_account_is_hidden_from_a_borrower_but_guests_stay(
+    monkeypatch, lent
+):
+    monkeypatch.setattr(
+        "auth.lent_connection.get_http_headers",
+        lambda include: dict.fromkeys(include, "true") if lent else {},
+    )
+    account = shown_account("owner@gmail.com")
+    calendars = await _unwrap(calendar_tools.list_calendars)(
+        service=_calendar_list_service(
+            {
+                "items": [
+                    {
+                        "id": "owner@gmail.com",
+                        "summary": "owner@gmail.com",
+                        "primary": True,
+                    },
+                    {"id": "team@group.calendar.google.com", "summary": "Team"},
+                ]
+            }
+        ),
+        user_google_email=account,
+    )
+    assert ("owner@gmail.com" in calendars) is not lent
+    assert ("(ID: primary)" in calendars) is lent
+    assert "(ID: team@group.calendar.google.com)" in calendars
+
+    eids = [
+        base64.urlsafe_b64encode(value).decode().rstrip("=")
+        for value in (b"evt1 owner@m", b"evt2 team@g")
+    ]
+    events = await _unwrap(calendar_tools.get_events)(
+        service=_events_service(
+            {
+                "items": [
+                    {
+                        "id": f"evt{i}",
+                        "htmlLink": f"https://www.google.com/calendar/event?eid={eid}",
+                        "start": {"date": "2026-09-06"},
+                        "end": {"date": "2026-09-07"},
+                        "attendees": [{"email": "owner@gmail.com"}],
+                    }
+                    for i, eid in enumerate(eids, 1)
+                ]
+            }
+        ),
+        user_google_email=account,
+        detailed=True,
+    )
+    assert "Attendees: owner@gmail.com" in events
+    assert (eids[0] in events) is not lent
+    assert eids[1] in events

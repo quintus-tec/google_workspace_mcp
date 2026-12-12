@@ -15,6 +15,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from mcp.types import ToolAnnotations
 
+from auth.lent_connection import is_lent, real_account
 from auth.service_decorator import require_google_service
 from core.server import server
 from core.utils import UserInputError, handle_http_errors, StringList
@@ -539,6 +540,7 @@ async def _warmup_search_cache(service: Resource, user_google_email: str) -> Non
     """
     global _search_cache_warmed_up
 
+    user_google_email = real_account(user_google_email)
     if _search_cache_warmed_up.get(user_google_email):
         return
 
@@ -668,6 +670,10 @@ async def get_contact(
     logger.info(
         f"[get_contact] Invoked. Email: '{user_google_email}', Contact: {resource_name}"
     )
+
+    # "people/me" is the connected account's own profile, not a contact.
+    if is_lent() and resource_name == "people/me":
+        raise UserInputError("contact_id must be one of the contacts listed.")
 
     person = await asyncio.to_thread(
         service.people()

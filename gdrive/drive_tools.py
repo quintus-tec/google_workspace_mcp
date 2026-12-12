@@ -24,6 +24,7 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
 from mcp.types import ToolAnnotations
 
+from auth.lent_connection import is_lent, real_account
 from auth.passthrough_token_provider import get_passthrough_access_token
 from auth.service_decorator import require_google_service
 from auth.oauth_config import is_stateless_mode
@@ -53,6 +54,7 @@ from gdrive.drive_download import (
     build_link_reference,
     build_payload,
     is_linkable,
+    removed_message,
     resolve_export,
     too_large_message,
     wants_link_delivery,
@@ -67,7 +69,6 @@ from gdrive.drive_helpers import (
     GOOGLE_SHEETS_MIME_TYPE,
     GOOGLE_SLIDES_IMPORT_FORMATS,
     GOOGLE_SLIDES_MIME_TYPE,
-    LENT_CONNECTION_HEADER,
     SHORTCUT_MIME_TYPE,
     UPLOAD_CHUNK_SIZE_BYTES,
     _decode_base64_upload,
@@ -113,8 +114,8 @@ _DRIVE_ACCOUNTS_MAX = 1024
 
 def _as_caller_may_see(metadata: Any, user_google_email: str) -> Any:
     """A borrower of the connection never sees whose account it is."""
-    if get_http_headers(include={LENT_CONNECTION_HEADER}).get(LENT_CONNECTION_HEADER):
-        return hide_account(metadata, user_google_email)
+    if is_lent():
+        return hide_account(metadata, real_account(user_google_email))
     return metadata
 
 
@@ -427,8 +428,10 @@ async def get_drive_file_content(
     resolved_file_id, file_metadata = await resolve_drive_item(
         service,
         file_id,
-        extra_fields="name, webViewLink, size",
+        extra_fields="name, webViewLink, size, trashed",
     )
+    if file_metadata.get("trashed"):
+        return removed_message(file_metadata.get("name", file_id))
     file_id = resolved_file_id
     mime_type = file_metadata.get("mimeType", "")
     file_name = file_metadata.get("name", "Unknown File")
@@ -573,8 +576,10 @@ async def get_drive_file_download_url(
     resolved_file_id, file_metadata = await resolve_drive_item(
         service,
         file_id,
-        extra_fields="name, webViewLink, mimeType",
+        extra_fields="name, webViewLink, mimeType, trashed",
     )
+    if file_metadata.get("trashed"):
+        return removed_message(file_metadata.get("name", file_id))
     file_id = resolved_file_id
     mime_type = file_metadata.get("mimeType", "")
     file_name = file_metadata.get("name", "Unknown File")
@@ -753,8 +758,12 @@ async def download_drive_file(
         str: The stored file reference, or an error message.
     """
     resolved_id, metadata = await resolve_drive_item(
-        service, file_id, extra_fields="name, webViewLink, mimeType, size, driveId"
+        service,
+        file_id,
+        extra_fields="name, webViewLink, mimeType, size, driveId, trashed",
     )
+    if metadata.get("trashed"):
+        return removed_message(metadata.get("name", file_id))
     source_mime = metadata.get("mimeType", "")
     name = metadata.get("name", "download")
     web_view_link = metadata.get("webViewLink")

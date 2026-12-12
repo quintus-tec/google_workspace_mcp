@@ -28,6 +28,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
+from auth.lent_connection import real_account
 from auth.oauth_config import is_stateless_mode
 from auth.service_decorator import require_google_service
 from core.attachment_storage import (
@@ -2728,7 +2729,8 @@ async def send_gmail_message(
 
     # Prepare the email message
     # Use from_email (Send As alias) if provided, otherwise default to authenticated user
-    sender_email = from_email or user_google_email
+    account = real_account(user_google_email)
+    sender_email = from_email or account
 
     # A reply's headers, recipients and quoted original are all derivable from the
     # thread, so a caller should not have to assemble them by hand. Mirrors
@@ -2753,7 +2755,7 @@ async def send_gmail_message(
 
     if reply_all and target_reply:
         to, cc = _derive_reply_all_recipients(
-            target_reply, {user_google_email, sender_email}, to, cc
+            target_reply, {account, sender_email}, to, cc
         )
     if not to:
         raise UserInputError(
@@ -2947,7 +2949,7 @@ async def _forward_gmail_message_impl(
             )
 
     # Prepare and send the message
-    sender_email = from_email or user_google_email
+    sender_email = from_email or real_account(user_google_email)
     raw_message, _, attached_count, attachment_errors = _prepare_gmail_message(
         subject=forward_subject,
         body=forward_body,
@@ -3188,7 +3190,7 @@ async def draft_gmail_message(
         ) = await _get_send_as_identity_and_signature(
             service,
             from_email=from_email,
-            fallback_email=user_google_email,
+            fallback_email=real_account(user_google_email),
         )
     # Convert only the caller's body, before any signature or quoted original
     # is attached; see send_gmail_message.
@@ -3505,7 +3507,9 @@ async def get_gmail_thread_content(
     if not include_analysis:
         return content
 
-    analysis = _analyze_thread_ownership_impl(thread_response, user_google_email)
+    analysis = _analyze_thread_ownership_impl(
+        thread_response, real_account(user_google_email)
+    )
     return {"content": content, "analysis": analysis}
 
 

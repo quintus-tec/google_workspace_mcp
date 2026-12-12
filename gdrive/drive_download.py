@@ -199,6 +199,11 @@ def too_large_message(file_name: str, size_bytes: int, max_bytes: int) -> str:
     )
 
 
+def removed_message(file_name: str) -> str:
+    """Same sentence the platform gives for a linked file its owner removed."""
+    return f"O arquivo {file_name} foi removido do Google Drive (está na lixeira)."
+
+
 def build_payload(
     *,
     filename: str,

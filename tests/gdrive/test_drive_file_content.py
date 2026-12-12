@@ -7,7 +7,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from tests.helpers import _make_minimal_pdf
-from gdrive.drive_tools import _download_file_bytes, get_drive_file_content
+from gdrive.drive_tools import (
+    _download_file_bytes,
+    download_drive_file,
+    get_drive_file_content,
+    get_drive_file_download_url,
+)
 
 
 def _unwrap(tool):
@@ -178,3 +183,22 @@ async def test_get_drive_file_content_image(mock_resolve_image):
     # Verify base64 portion decodes to original bytes
     b64_part = result.split("[base64_image:image/png]")[1].strip()
     assert base64.b64decode(b64_part) == image_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", [get_drive_file_content, get_drive_file_download_url, download_drive_file]
+)
+async def test_trashed_file_is_reported_and_never_read(mock_resolve, tool):
+    mock_resolve.return_value[1]["trashed"] = True
+    service = Mock()
+
+    result = await _unwrap(tool)(
+        service=service, user_google_email="user@example.com", file_id="file123"
+    )
+
+    assert (
+        result == "O arquivo test_file foi removido do Google Drive (está na lixeira)."
+    )
+    assert "trashed" in mock_resolve.call_args.kwargs["extra_fields"]
+    service.files.assert_not_called()

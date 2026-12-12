@@ -80,7 +80,7 @@ async def list_spreadsheets(
     files_response = await asyncio.to_thread(
         service.files()
         .list(
-            q="mimeType='application/vnd.google-apps.spreadsheet'",
+            q="mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
             pageSize=max_results,
             fields="files(id,name,modifiedTime,webViewLink)",
             orderBy="modifiedTime desc",
