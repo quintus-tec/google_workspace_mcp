@@ -262,10 +262,6 @@ class PassthroughAuthMiddleware:
             )
             return
 
-        logger.info(
-            "PassthroughAuthMiddleware: validated token for %s", user_info["email"]
-        )
-
         # Store resolved user info for PassthroughTokenProvider (Layer 2) and
         # the token itself for the tool layer.
         token_str = auth_value[len("Bearer ") :]
@@ -283,6 +279,9 @@ class PassthroughAuthMiddleware:
         )
         user_ctx = _validated_user.set(user_info)
         tok_ctx = _validated_token.set(access_token)
+        logger.info(
+            "PassthroughAuthMiddleware: validated token for %s", user_info["email"]
+        )
         try:
             await self.app(scope, receive, send)
         finally:
