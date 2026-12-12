@@ -1093,7 +1093,17 @@ async def test_search_detailed_shows_last_modifying_user():
                     "displayName": "Alice Smith",
                     "emailAddress": "alice@example.com",
                 },
-            )
+            ),
+            _make_file(
+                "f2",
+                "Own Doc",
+                "application/vnd.google-apps.document",
+                last_modifying_user={
+                    "displayName": "Owner",
+                    "emailAddress": "user@example.com",
+                    "me": True,
+                },
+            ),
         ]
     }
 
@@ -1105,6 +1115,8 @@ async def test_search_detailed_shows_last_modifying_user():
     )
 
     assert "Last Edited By: Alice Smith <alice@example.com>" in result
+    assert "Last Edited By: Owner" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio
@@ -1405,6 +1417,16 @@ async def test_list_detailed_true_shows_created_and_last_editor(mock_resolve_fol
                     "emailAddress": "carol@example.com",
                 },
             ),
+            _make_file(
+                "id5",
+                "Own Report",
+                "application/vnd.google-apps.document",
+                last_modifying_user={
+                    "displayName": "Owner",
+                    "emailAddress": "user@example.com",
+                    "me": True,
+                },
+            ),
         ]
     }
 
@@ -1417,6 +1439,7 @@ async def test_list_detailed_true_shows_created_and_last_editor(mock_resolve_fol
 
     assert "Created: 2024-06-01T12:00:00Z" in result
     assert "Last Edited By: Carol <carol@example.com>" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio

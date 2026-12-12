@@ -312,7 +312,7 @@ def build_drive_list_params(
         fields = (
             "nextPageToken, files(id, name, mimeType, webViewLink, iconLink,"
             " modifiedTime, createdTime, size, driveId,"
-            " lastModifyingUser(displayName, emailAddress)"
+            " lastModifyingUser(displayName, emailAddress, me)"
             f"{permission_fields})"
         )
     else:

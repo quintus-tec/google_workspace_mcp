@@ -338,7 +338,8 @@ async def search_drive_files(
             lmu = item.get("lastModifyingUser")
             if lmu:
                 lmu_name = lmu.get("displayName", "")
-                lmu_email = lmu.get("emailAddress", "")
+                # The connection may be lent: its own account is not for the reader.
+                lmu_email = "" if lmu.get("me") else lmu.get("emailAddress", "")
                 if lmu_name and lmu_email:
                     last_edited_by_str = f", Last Edited By: {lmu_name} <{lmu_email}>"
                 elif lmu_name:
@@ -928,7 +929,8 @@ async def list_drive_items(
             lmu = item.get("lastModifyingUser")
             if lmu:
                 lmu_name = lmu.get("displayName", "")
-                lmu_email = lmu.get("emailAddress", "")
+                # The connection may be lent: its own account is not for the reader.
+                lmu_email = "" if lmu.get("me") else lmu.get("emailAddress", "")
                 if lmu_name and lmu_email:
                     last_edited_by_str = f", Last Edited By: {lmu_name} <{lmu_email}>"
                 elif lmu_name:
