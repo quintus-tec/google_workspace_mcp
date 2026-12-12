@@ -11,8 +11,10 @@ than enumerating every tool: a regression elsewhere should be caught in review
 by pattern-matching against these.
 """
 
+import io
 import logging
 import os
+import re
 import subprocess
 import sys
 from unittest.mock import Mock
@@ -379,3 +381,86 @@ def test_gmail_attach_logs_length_not_filename(caplog):
     assert SECRET not in info_text
     assert secret_name not in info_text
     assert file_path not in info_text
+
+
+@pytest.mark.asyncio
+async def test_no_email_reaches_any_handler(caplog, monkeypatch):
+    """One request through the auth middleware, read from every output format in use."""
+    from rich.console import Console
+    from rich.logging import RichHandler
+    from uvicorn.logging import AccessFormatter
+
+    import auth.passthrough_token_provider as passthrough
+    from core.log_formatter import EnhancedLogFormatter, install_noisy_log_filters
+
+    account, other = "Jane.O'Neil+x@example.com", "guest@example.org"
+
+    async def resolve(_token):
+        return {"email": account, "id": "112233445566778899000"}, None
+
+    monkeypatch.setattr(passthrough, "_resolve_user_info", resolve)
+    output = io.StringIO()
+    rich_log = logging.getLogger("fastmcp.test_hygiene")
+    app_log = logging.getLogger("auth.passthrough_token_provider")
+    plain_log = logging.getLogger("test_hygiene.plain")
+    access_log = logging.getLogger("test_hygiene.access")
+    # Narrow on purpose: Rich wraps, and a wrapped address would escape a stream filter.
+    rich_handler = RichHandler(
+        console=Console(file=output, width=60), rich_tracebacks=True
+    )
+    for log, handler, formatter in (
+        (app_log, logging.StreamHandler(output), EnhancedLogFormatter()),
+        (plain_log, logging.StreamHandler(output), logging.Formatter("%(message)s")),
+        (
+            access_log,
+            logging.StreamHandler(output),
+            AccessFormatter("%(request_line)s %(status_code)s"),
+        ),
+        (rich_log, rich_handler, logging.Formatter("%(message)s")),
+    ):
+        handler.setFormatter(formatter)
+        monkeypatch.setattr(log, "handlers", [handler])
+        caplog.set_level(logging.INFO, logger=log.name)
+
+    async def app(_scope, _receive, _send):
+        access_log.info(
+            '%s - "%s %s HTTP/%s" %d',
+            "10.0.0.1:1",
+            "GET",
+            "/oauth?user=jane.o'neil%2Bx%40example.com",
+            "1.1",
+            200,
+        )
+        plain_log.info(f"Event for {account}, Link: https://g.com/event?eid=QUJD&x=1")
+        plain_log.info("Failed: %s", ValueError(f"denied to {other}"))
+        for log in (plain_log, rich_log):
+            try:
+                raise ValueError(f"{account} cannot share with {other}")
+            except ValueError:
+                log.exception("Error calling tool")
+
+    factory = logging.getLogRecordFactory()
+    install_noisy_log_filters()
+    try:
+        await passthrough.PassthroughAuthMiddleware(app)(
+            {
+                "type": "http",
+                "path": "/mcp",
+                "headers": [(b"authorization", b"Bearer ya29.test")],
+            },
+            None,
+            None,
+        )
+    finally:
+        logging.setLogRecordFactory(factory)
+
+    text = output.getvalue()
+    unwrapped = "".join(text.split())
+    for leaked in ("example.", "Neil", "neil", "guest", "QUJD", "ya29"):
+        assert leaked not in unwrapped
+    assert "validated token for <account:" in text
+    assert "Event for <account:" in text
+    assert "user=<account:" in text and "HTTP/1.1 200" in text
+    assert "Failed: denied to <email>" in text
+    assert unwrapped.count("Traceback(mostrecentcalllast)") == 2
+    assert len(set(re.findall(r"<account:\w+>", text))) == 1

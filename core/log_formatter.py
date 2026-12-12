@@ -10,6 +10,8 @@ import os
 import re
 import sys
 
+from core.log_redaction import install_log_redaction
+
 
 class SuppressStatelessTransportTerminationFilter(logging.Filter):
     """Drop noisy SDK cleanup logs emitted for stateless HTTP transports."""
@@ -24,6 +26,7 @@ class SuppressStatelessTransportTerminationFilter(logging.Filter):
 
 def install_noisy_log_filters() -> None:
     """Install targeted filters for known noisy third-party log lines."""
+    install_log_redaction()
     target_logger = logging.getLogger("mcp.server.streamable_http")
     if not any(
         isinstance(existing, SuppressStatelessTransportTerminationFilter)
