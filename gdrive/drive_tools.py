@@ -326,7 +326,7 @@ async def search_drive_files(
         return f"No files found for '{query}'."
 
     next_token = results.get("nextPageToken")
-    header = f"Found {len(files)} files for {user_google_email} matching '{query}':"
+    header = f"Found {len(files)} files matching '{query}':"
     formatted_files_text_parts = [header]
     for item in files:
         if detailed:
@@ -914,9 +914,7 @@ async def list_drive_items(
         return f"No items found in folder '{folder_id}'."
 
     next_token = results.get("nextPageToken")
-    header = (
-        f"Found {len(files)} items in folder '{folder_id}' for {user_google_email}:"
-    )
+    header = f"Found {len(files)} items in folder '{folder_id}':"
     formatted_items_text_parts = [header]
     for item in files:
         if detailed:
@@ -987,7 +985,7 @@ async def _list_shared_drives_impl(
     results = await asyncio.to_thread(service.drives().list(**list_params).execute)
     drives = results.get("drives", [])
     if not drives:
-        return f"No shared drives found for {user_google_email}."
+        return "No shared drives found."
 
     if include_organizers:
 
@@ -1040,7 +1038,7 @@ async def _list_shared_drives_impl(
         await asyncio.gather(*[_bounded_fetch_organizers(d) for d in drives])
 
     next_token = results.get("nextPageToken")
-    parts = [f"Found {len(drives)} shared drives for {user_google_email}:"]
+    parts = [f"Found {len(drives)} shared drives:"]
     for d in drives:
         caps = d.get("capabilities") or {}
         rest = d.get("restrictions") or {}
@@ -1105,7 +1103,7 @@ async def _create_drive_folder_impl(
     link = created_file.get("webViewLink", "")
     return (
         f"Successfully created folder '{created_file.get('name', folder_name)}' (ID: {created_file.get('id', 'N/A')}) "
-        f"in folder '{parent_folder_id}' for {user_google_email}. Link: {link}"
+        f"in folder '{parent_folder_id}'. Link: {link}"
     )
 
 
@@ -1467,7 +1465,7 @@ async def create_drive_file(
         )
 
     link = created_file.get("webViewLink", "No link available")
-    confirmation_message = f"Successfully created file '{created_file.get('name', file_name)}' (ID: {created_file.get('id', 'N/A')}) in folder '{folder_id}' for {user_google_email}. Link: {link}"
+    confirmation_message = f"Successfully created file '{created_file.get('name', file_name)}' (ID: {created_file.get('id', 'N/A')}) in folder '{folder_id}'. Link: {link}"
     logger.info(f"Successfully created file. Link: {link}")
     return confirmation_message
 

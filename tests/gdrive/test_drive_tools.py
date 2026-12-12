@@ -95,6 +95,7 @@ async def test_create_drive_file_uploads_base64_content(mock_resolve_folder):
     assert media.resumable() is False
     assert media.getbytes(0, len(payload)) == payload
     assert "Successfully created file 'report.pdf'" in result
+    assert "user@example.com" not in result
 
 
 @pytest.mark.asyncio
@@ -867,7 +868,7 @@ async def test_create_drive_folder():
     assert "Successfully created folder" in result
     assert "My Folder" in result
     assert "folder123" in result
-    assert "user@example.com" in result
+    assert "user@example.com" not in result
     assert "https://drive.google.com/drive/folders/folder123" in result
 
 
@@ -1484,6 +1485,7 @@ async def test_search_free_text_returns_results():
     )
 
     assert "Found 1 files" in result
+    assert "user@example.com" not in result
     assert "My Doc" in result
     assert "f1" in result
 
@@ -1523,6 +1525,7 @@ async def test_list_items_basic(mock_resolve_folder):
     )
 
     assert "Found 2 items" in result
+    assert "user@example.com" not in result
     assert "Folder A" in result
     assert "Doc B" in result
 
@@ -1831,6 +1834,7 @@ async def test_list_drive_items_can_list_shared_drives():
     assert call_kwargs["pageToken"] == "shared_page"
     assert call_kwargs["q"] == "name contains 'Engineering'"
     assert "Found 1 shared drives" in result
+    assert "user@example.com" not in result
     assert 'Name: "Engineering" (ID: drive1' in result
     assert result.endswith("nextPageToken: shared_next")
     mock_service.files.assert_not_called()
