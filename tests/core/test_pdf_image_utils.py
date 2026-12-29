@@ -25,6 +25,30 @@ def test_extract_pdf_text_corrupted():
     assert result is None
 
 
+def test_extract_pdf_text_skips_only_the_page_over_a_pypdf_limit(monkeypatch):
+    from pypdf import PageObject, PdfReader, PdfWriter
+    from pypdf.errors import LimitReachedError
+
+    writer = PdfWriter()
+    for text in ("First page", "Dense page", "Last page"):
+        writer.add_page(PdfReader(io.BytesIO(_make_minimal_pdf(text))).pages[0])
+    buf = io.BytesIO()
+    writer.write(buf)
+    extract = PageObject.extract_text
+
+    def extract_text(page, *args, **kwargs):
+        text = extract(page, *args, **kwargs)
+        if "Dense" in text:
+            raise LimitReachedError("Reached maximum number of tokens per stream.")
+        return text
+
+    monkeypatch.setattr(PageObject, "extract_text", extract_text)
+
+    assert extract_pdf_text(buf.getvalue()) == (
+        "First page\n\n[Page 2 skipped: too large to extract text]\n\nLast page"
+    )
+
+
 def test_extract_pdf_text_empty():
     """A PDF with a blank page (no text) returns None."""
     from pypdf import PdfWriter

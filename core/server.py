@@ -39,7 +39,9 @@ from core.config import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastmcp import FastMCP
+from fastmcp.server import http as fastmcp_http
 from fastmcp.server.auth.providers.google import GoogleProvider
+from mcp.server.transport_security import RequestBodyLimitMiddleware
 from mcp.types import ToolAnnotations, Icon
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -54,6 +56,26 @@ _auth_provider: Optional[GoogleProvider] = None
 _legacy_callback_registered = False
 
 session_middleware = Middleware(MCPSessionMiddleware)
+
+# Largest request body the MCP endpoint takes. A 25 MB attachment (Gmail's cap) is
+# 33.4 MiB in base64; the rest is room for the JSON-RPC envelope and message text.
+# Drive declares more inline (100 MB), which the pod's memory limit cannot hold:
+# larger Drive files go through fileUrl.
+MCP_MAX_REQUEST_BODY_BYTES = 36 * 1024 * 1024
+
+
+class _BoundedSessionManager(fastmcp_http.FastMCPStreamableHTTPSessionManager):
+    """Replace the MCP SDK's 4 MiB default, which FastMCP offers no setting for."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.max_request_body_size = MCP_MAX_REQUEST_BODY_BYTES
+        self.asgi_app = RequestBodyLimitMiddleware(
+            self._handle_request, MCP_MAX_REQUEST_BODY_BYTES
+        )
+
+
+fastmcp_http.FastMCPStreamableHTTPSessionManager = _BoundedSessionManager
 
 
 # Schemes whose origins are trusted by the scheme alone. The Origin header is a
