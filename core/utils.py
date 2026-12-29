@@ -747,11 +747,16 @@ def extract_pdf_text(file_bytes: bytes) -> Optional[str]:
     """
     try:
         from pypdf import PdfReader
+        from pypdf.errors import LimitReachedError
 
         reader = PdfReader(io.BytesIO(file_bytes))
         pages = []
-        for page in reader.pages:
-            text = page.extract_text()
+        for number, page in enumerate(reader.pages, start=1):
+            try:
+                text = page.extract_text()
+            except LimitReachedError as e:
+                logger.warning(f"Skipped PDF page {number}: {e}")
+                text = f"[Page {number} skipped: too large to extract text]"
             if text:
                 pages.append(text)
         if not pages:
